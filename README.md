@@ -52,6 +52,31 @@ For a prepared JSON string, pass `-Body $json -RawJson`. The client validates JS
 
 Responses retain the actual HTTP status in `http`. JSON bodies are decoded into `data`; an empty body becomes null. A nonempty body that is not valid JSON is retained unchanged in `data` with `parse_error` populated. Check that field before treating a response as application success. Transport failures return `http = 0`. Token failures throw.
 
+## Incoming supply plans
+
+[Get Supply Plans](https://docs.gravitate.energy/docs/crossroads-api/get-supply-plans-v-1-supply-plan-get-all-post) reads both directions.
+This command expects incoming plans only and refuses an unexpected route.
+Choose the calendar date in the business time zone. Both effective dates are inclusive.
+
+```powershell
+$source = @{
+  BaseUrl = $env:CROSSROADS_BASE_URL
+  ClientId = $env:CROSSROADS_CLIENT_ID
+  ClientSecret = $env:CROSSROADS_CLIENT_SECRET
+  Tenant = 'receiving-tenant'
+  Partner = 'sending-tenant'
+}
+$plans = @(Get-CrossroadsSupplyPlan @source -EffectiveAsOf (Get-Date))
+$rows = $plans | ConvertTo-CrossroadsSupplyRow
+```
+
+The read authenticates once and returns the original plans after all pages succeed.
+It uses `Invoke-CrossroadsRequest -NoEnumerate` to preserve response arrays.
+An empty array ends the read. An empty body, JSON null or an object fails it.
+The optional conversion uses the destination copy, keeps tanks together and emits
+one row per component. Unmapped plans stop conversion. Collect the rows before
+delivery. Values are data, not escaped for spreadsheet formulas.
+
 ## Testing
 
 ```powershell

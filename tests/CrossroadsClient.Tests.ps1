@@ -11,7 +11,7 @@ Describe 'package boundary' {
 
   It 'exports only the public client commands' {
     @((Get-Module CrossroadsClient).ExportedFunctions.Keys | Sort-Object) -join ',' |
-      Should -Be 'Get-CrossroadsToken,Invoke-CrossroadsRequest,Send-CrossroadsBolImage'
+      Should -Be 'ConvertTo-CrossroadsSupplyRow,Get-CrossroadsSupplyPlan,Get-CrossroadsToken,Invoke-CrossroadsRequest,Send-CrossroadsBolImage'
   }
 }
 
@@ -47,6 +47,12 @@ Describe 'token contract' {
 }
 
 Describe 'request contract' {
+  It 'keeps the default decoding of an empty response array' {
+    Mock Invoke-WebRequest -ModuleName CrossroadsClient { @{ StatusCode = 200; Content = '[]' } }
+    $result = Invoke-CrossroadsRequest -BaseUrl https://example.invalid -Path /test `
+      -Body @{} -Token fake -Tenant source -DestinationTenant target -ReadOnly
+    ($null -eq $result.data) | Should -BeTrue
+  }
   BeforeEach {
     Mock Invoke-WebRequest -ModuleName CrossroadsClient {
       [pscustomobject]@{ StatusCode = 200; Content = '{"status":"synced"}' }

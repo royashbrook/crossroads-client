@@ -53,6 +53,7 @@ function Invoke-CrossroadsRequest {
   Crossroads uses POST routes for both reads and writes. Callers must declare read-only or write
   intent explicitly. HTTP responses are normalized to an object with http and data properties.
   With RawJson, Body must be valid JSON text and is sent unchanged as UTF-8 bytes.
+  With NoEnumerate, keep top-level response arrays intact, including [] and [one].
 
   .EXAMPLE
   Invoke-CrossroadsRequest -BaseUrl 'https://crossroads.example/api' `
@@ -72,7 +73,8 @@ function Invoke-CrossroadsRequest {
     [Parameter(Mandatory, ParameterSetName = 'Read')] [switch]$ReadOnly,
     [Parameter(Mandatory, ParameterSetName = 'Write')] [switch]$AllowWrite,
     [ValidateRange(1, 3600)] [int]$TimeoutSec = 60,
-    [ValidateNotNullOrEmpty()] [ValidatePattern('\S')] [string]$OriginInstance
+    [ValidateNotNullOrEmpty()] [ValidatePattern('\S')] [string]$OriginInstance,
+    [switch]$NoEnumerate
   )
 
   $headers = @{
@@ -102,7 +104,7 @@ function Invoke-CrossroadsRequest {
   $data = $null
   $parseError = $null
   if ($response.Content) {
-    try { $data = ConvertFrom-Json -InputObject $response.Content -ErrorAction Stop }
+    try { $data = ConvertFrom-Json -InputObject $response.Content -NoEnumerate:$NoEnumerate -ErrorAction Stop }
     catch { $data = $response.Content; $parseError = $_.Exception.Message }
   }
   [pscustomobject]@{ http = [int]$response.StatusCode; data = $data; parse_error = $parseError }
@@ -166,4 +168,91 @@ function Send-CrossroadsBolImage {
   } finally { $form.Dispose(); $client.Dispose() }
 }
 
-Export-ModuleMember -Function Get-CrossroadsToken, Invoke-CrossroadsRequest, Send-CrossroadsBolImage
+function Get-CrossroadsSupplyPlan {
+  <#
+  .SYNOPSIS
+  Reads all pages of incoming supply plans for one partner and calendar day.
+  #>
+  [CmdletBinding()]
+  param(
+    [Parameter(Mandatory)][string]$BaseUrl,
+    [Parameter(Mandatory)][string]$Tenant,
+    [Parameter(Mandatory)][string]$Partner,
+    [Parameter(Mandatory)][string]$ClientId,
+    [Parameter(Mandatory)][string]$ClientSecret,
+    [Parameter(Mandatory)][datetime]$EffectiveAsOf
+  )
+  $day = $EffectiveAsOf.ToString('yyyy-MM-dd', [cultureinfo]::InvariantCulture)
+  $token = Get-CrossroadsToken -BaseUrl $BaseUrl -TokenPath '/auth/token' `
+    -GrantType password -ClientId $ClientId -ClientSecret $ClientSecret
+  $filter = @{ partner_tenant = $Partner; effective_as_of = $day }
+  $seen = @{}
+  # Buffer before emitting: a failed later page must not look like a complete plan.
+  $plans = for ($skip = 0; ; $skip += 100) {
+    $response = Invoke-CrossroadsRequest -BaseUrl $BaseUrl -Tenant $Tenant `
+      -DestinationTenant $Partner -Token $token -ReadOnly -ThrowOnTransportError -NoEnumerate `
+      -Path "/v1/supply_plan/get_all?limit=100&skip=$skip" -Body $filter
+    if ($response.http -ne 200 -or $response.parse_error) {
+      throw "Supply plan read failed (HTTP $($response.http), skip=$skip)."
+    }
+    $page = $response.data
+    if ($page -isnot [array]) { throw "Expected a supply plan array (skip=$skip)." }
+    foreach ($plan in $page) {
+      if (!$plan.id -or $seen[$plan.id]) { throw "Missing or repeated supply plan id at skip=$skip." }
+      $seen[$plan.id] = $true
+      if ($plan.routing.origin_tenant_name -ne $Partner -or $plan.routing.destination_tenant_name -ne $Tenant) {
+        throw 'Unexpected supply plan route. Expected partner to tenant.'
+      }
+      if ($day -ge (Get-SupplyDay $plan.effective_from) -and $day -le (Get-SupplyDay $plan.effective_to)) {
+        $plan
+      }
+    }
+    if ($page.Count -lt 100) { break }
+  }
+  $plans
+}
+
+function Get-SupplyDay([Parameter(Mandatory)][datetimeoffset]$Value) {
+  $Value.UtcDateTime.ToString('yyyy-MM-dd', [cultureinfo]::InvariantCulture)
+}
+
+function Get-SupplyLabel($Key) {
+  if ($Key.PSObject.Properties['source_name']?.Value) { return $Key.source_name }
+  if ($Key.PSObject.Properties['source_id']?.Value) { return $Key.source_id }
+  throw 'Missing mapped name and id.'
+}
+
+function ConvertTo-CrossroadsSupplyRow {
+  <#
+  .SYNOPSIS
+  Projects the receiving tenant's mapped plan into one row per supply component.
+  #>
+  [CmdletBinding()]
+  param([Parameter(Mandatory, ValueFromPipeline)]$Plan)
+  process {
+    $copy = $Plan.destination_supply_plan
+    if ($Plan.status -notin 'synced','destination_mapped' -or !$copy -or !$copy.site.source_id -or
+        !$copy.components -or $null -eq $copy.rank) {
+      throw 'Incomplete destination supply plan.'
+    }
+    foreach ($part in $copy.components) {
+      [pscustomobject]@{
+        'Site Number' = $copy.site.source_id
+        'Site Name' = Get-SupplyLabel $copy.site
+        'Tank Id' = ($Plan.tank_ids | Sort-Object) -join ', '
+        'Tank Product' = Get-SupplyLabel $copy.product
+        'Component Product' = Get-SupplyLabel $part.product
+        'Rank' = $copy.rank
+        'Terminal' = Get-SupplyLabel $part.terminal
+        'Supplier' = Get-SupplyLabel $part.supplier
+        'Price Type' = $part.price_type
+        'Contract Number' = $part.PSObject.Properties['contract']?.Value
+        'Load Number' = $part.PSObject.Properties['load_number']?.Value
+        'Effective From' = Get-SupplyDay $Plan.effective_from
+        'Effective To' = Get-SupplyDay $Plan.effective_to
+      }
+    }
+  }
+}
+
+Export-ModuleMember -Function Get-CrossroadsToken, Invoke-CrossroadsRequest, Send-CrossroadsBolImage, Get-CrossroadsSupplyPlan, ConvertTo-CrossroadsSupplyRow

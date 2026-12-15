@@ -8,7 +8,7 @@
   Description = 'Unofficial PowerShell client for the Gravitate Crossroads Integration API.'
   PowerShellVersion = '7.2'
   CompatiblePSEditions = @('Core')
-  FunctionsToExport = @('Get-CrossroadsToken', 'Invoke-CrossroadsRequest', 'Send-CrossroadsBolImage')
+  FunctionsToExport = @('Get-CrossroadsToken', 'Invoke-CrossroadsRequest', 'Send-CrossroadsBolImage', 'Get-CrossroadsSupplyPlan', 'ConvertTo-CrossroadsSupplyRow')
   CmdletsToExport = @()
   VariablesToExport = @()
   AliasesToExport = @()
