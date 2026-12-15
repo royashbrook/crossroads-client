@@ -53,6 +53,7 @@ function Invoke-CrossroadsRequest {
   Crossroads uses POST routes for both reads and writes. Callers must declare read-only or write
   intent explicitly. HTTP responses are normalized to an object with http and data properties.
   With RawJson, Body must be valid JSON text and is sent unchanged as UTF-8 bytes.
+  With NoEnumerate, keep top-level response arrays intact, including [] and [one].
 
   .EXAMPLE
   Invoke-CrossroadsRequest -BaseUrl 'https://crossroads.example/api' `
@@ -72,7 +73,8 @@ function Invoke-CrossroadsRequest {
     [Parameter(Mandatory, ParameterSetName = 'Read')] [switch]$ReadOnly,
     [Parameter(Mandatory, ParameterSetName = 'Write')] [switch]$AllowWrite,
     [ValidateRange(1, 3600)] [int]$TimeoutSec = 60,
-    [ValidateNotNullOrEmpty()] [ValidatePattern('\S')] [string]$OriginInstance
+    [ValidateNotNullOrEmpty()] [ValidatePattern('\S')] [string]$OriginInstance,
+    [switch]$NoEnumerate
   )
 
   $headers = @{
@@ -102,7 +104,7 @@ function Invoke-CrossroadsRequest {
   $data = $null
   $parseError = $null
   if ($response.Content) {
-    try { $data = ConvertFrom-Json -InputObject $response.Content -ErrorAction Stop }
+    try { $data = ConvertFrom-Json -InputObject $response.Content -NoEnumerate:$NoEnumerate -ErrorAction Stop }
     catch { $data = $response.Content; $parseError = $_.Exception.Message }
   }
   [pscustomobject]@{ http = [int]$response.StatusCode; data = $data; parse_error = $parseError }
@@ -188,14 +190,13 @@ function Get-CrossroadsSupplyPlan {
   # Buffer before emitting: a failed later page must not look like a complete plan.
   $plans = for ($skip = 0; ; $skip += 100) {
     $response = Invoke-CrossroadsRequest -BaseUrl $BaseUrl -Tenant $Tenant `
-      -DestinationTenant $Partner -Token $token -ReadOnly -ThrowOnTransportError `
+      -DestinationTenant $Partner -Token $token -ReadOnly -ThrowOnTransportError -NoEnumerate `
       -Path "/v1/supply_plan/get_all?limit=100&skip=$skip" -Body $filter
     if ($response.http -ne 200 -or $response.parse_error) {
       throw "Supply plan read failed (HTTP $($response.http), skip=$skip)."
     }
-    # The request helper decodes [] as null and [one] as one object.
-    if ($null -eq $response.data) { break }
-    $page = @($response.data)
+    $page = $response.data
+    if ($page -isnot [array]) { throw "Expected a supply plan array (skip=$skip)." }
     foreach ($plan in $page) {
       if (!$plan.id -or $seen[$plan.id]) { throw "Missing or repeated supply plan id at skip=$skip." }
       $seen[$plan.id] = $true

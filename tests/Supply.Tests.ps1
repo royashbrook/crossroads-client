@@ -85,6 +85,20 @@ Describe 'incoming supply' {
       Should -Invoke Invoke-RestMethod -ModuleName CrossroadsClient -Times 1 -Exactly
       Should -Invoke Invoke-WebRequest -ModuleName CrossroadsClient -Times 1 -Exactly -ParameterFilter { $Uri -like '*skip=100' }
     }
+    It 'accepts a final empty array after a full page' {
+      Mock Invoke-WebRequest -ModuleName CrossroadsClient { @{ StatusCode = 200; Content = '[]' } } -ParameterFilter { $Uri -like '*skip=100' }
+      @(Get-CrossroadsSupplyPlan @source).Count | Should -Be 100
+    }
+    It 'emits nothing for a 200 final page with <Kind>' -ForEach @(
+      @{ Kind = 'JSON null'; Payload = 'null' }
+      @{ Kind = 'zero bytes'; Payload = '' }
+      @{ Kind = 'a bare object'; Payload = '{}' }
+    ) {
+      Mock Invoke-WebRequest -ModuleName CrossroadsClient { @{ StatusCode = 200; Content = $Payload } } -ParameterFilter { $Uri -like '*skip=100' }
+      $seen = [Collections.Generic.List[object]]::new()
+      { Get-CrossroadsSupplyPlan @source | ForEach-Object { $seen.Add($_) } } | Should -Throw '*array*skip=100*'
+      $seen.Count | Should -Be 0
+    }
     It 'stops a repeated page' {
       Mock Invoke-WebRequest -ModuleName CrossroadsClient { @{ StatusCode = 200; Content = $json } } -ParameterFilter { $Uri -like '*skip=100' }
       { Get-CrossroadsSupplyPlan @source } | Should -Throw '*repeated*'

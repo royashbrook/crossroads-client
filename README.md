@@ -71,6 +71,8 @@ $rows = $plans | ConvertTo-CrossroadsSupplyRow
 ```
 
 The read authenticates once and returns the original plans after all pages succeed.
+It uses `Invoke-CrossroadsRequest -NoEnumerate` to preserve response arrays.
+An empty array ends the read. An empty body, JSON null or an object fails it.
 The optional conversion uses the destination copy, keeps tanks together and emits
 one row per component. Unmapped plans stop conversion. Collect the rows before
 delivery. Values are data, not escaped for spreadsheet formulas.
