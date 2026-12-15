@@ -11,7 +11,7 @@ Describe 'package boundary' {
 
   It 'exports only the public client commands' {
     @((Get-Module CrossroadsClient).ExportedFunctions.Keys | Sort-Object) -join ',' |
-      Should -Be 'Get-CrossroadsToken,Invoke-CrossroadsRequest,Send-CrossroadsBolImage'
+      Should -Be 'ConvertTo-CrossroadsSupplyRow,Get-CrossroadsSupplyPlan,Get-CrossroadsToken,Invoke-CrossroadsRequest,Send-CrossroadsBolImage'
   }
 }
 
